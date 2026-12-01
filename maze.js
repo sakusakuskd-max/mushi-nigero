@@ -147,7 +147,8 @@ const hubExits = []; // { x, z, dx, dz }（そとむき）
   for (let k = 1; k <= M.hubs; k++) {
     const mid = Math.floor(pre.length * k / (M.hubs + 1));
     // ちかみちに ならない ばしょを さがす
-    for (const off of [0, 3, -3, 6, -6, 9, -9, 12, -12, 15, -15, 18, -18]) {
+    for (let n = 0; n <= 40; n++) {
+      const off = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 2;
       const t = pre[mid + off];
       if (!t) continue;
       const cx = clamp(Math.floor((t.x - 1) / 2), 1, N - 3);
@@ -157,7 +158,7 @@ const hubExits = []; // { x, z, dx, dz }（そとむき）
       const saved = [];
       for (let z = z0; z <= z0 + 2; z++) for (let x = x0; x <= x0 + 2; x++) { saved.push(grid[z][x]); grid[z][x] = OPEN; }
       const l = measure().path.length;
-      if (l < len - 2) {
+      if (l < len * 0.95) { // ゴールまでが すこししか みじかく ならない ばしょだけ
         let n = 0;
         for (let z = z0; z <= z0 + 2; z++) for (let x = x0; x <= x0 + 2; x++) grid[z][x] = saved[n++];
         continue;
@@ -187,20 +188,78 @@ const hubExits = []; // { x, z, dx, dz }（そとむき）
     hubExits.push(e);
   }
 }
+// いきどまりを さがす
+function findDeadEnds() {
+  const out = [];
+  for (let z = 1; z < W; z += 2) for (let x = 1; x < W; x += 2) {
+    if (grid[z][x] !== OPEN || inHub.has(`${x},${z}`)) continue;
+    if ((x === START_T.x && z === START_T.z) || (x === GOAL_T.x && z === GOAL_T.z)) continue;
+    if (DIRS.filter(([dx, dz]) => grid[z + dz][x + dx] === OPEN).length === 1) out.push({ x, z });
+  }
+  return out;
+}
+// とおく はなれた ものを えらぶ（ちかくに かたまらないように）
+function pickSpread(list, n) {
+  const chosen = [];
+  const far = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+  let pool = list.slice();
+  while (chosen.length < n && pool.length) {
+    let best = null, bestD = -1;
+    for (const c of pool) {
+      const d = chosen.length ? Math.min(...chosen.map(o => far(o, c))) : far(c, START_T);
+      if (d > bestD) { bestD = d; best = c; }
+    }
+    chosen.push(best);
+    pool = pool.filter(c => c !== best);
+  }
+  return chosen;
+}
+// いきどまりを へらす：のこすのは とおく はなれた M.deadEnds こ ＋ かくれが の ぶん だけ
+const keepEnds = pickSpread(findDeadEnds(), M.deadEnds + M.hideouts);
+{
+  const keepSet = new Set(keepEnds.map(key));
+  let len = measure().path.length;
+  for (let round = 0; round < 30; round++) {
+    const list = findDeadEnds().filter(t => !keepSet.has(key(t)));
+    if (!list.length) break;
+    for (const t of shuffle(list)) {
+      const open = DIRS.filter(([dx, dz]) => grid[t.z + dz][t.x + dx] === OPEN);
+      if (open.length !== 1) continue;
+      // となりの みちと つないで いきどまりを なくす（でも ゴールへの ちかみちには しない）
+      let done = false;
+      for (const [dx, dz] of shuffle(DIRS.slice())) {
+        const wx = t.x + dx, wz = t.z + dz, cx = t.x + 2 * dx, cz = t.z + 2 * dz;
+        if (cx < 1 || cz < 1 || cx > W - 2 || cz > W - 2) continue;
+        if (grid[wz][wx] !== WALL || grid[cz][cx] !== OPEN || keepSet.has(`${cx},${cz}`)) continue;
+        grid[wz][wx] = OPEN;
+        const l = measure().path.length;
+        if (l >= len) { done = true; break; } // ゴールまでの ながさが みじかく ならない ときだけ
+        grid[wz][wx] = WALL;
+      }
+      // つなげられなければ うめて けす
+      if (!done) {
+        grid[t.z][t.x] = WALL;
+        grid[t.z + open[0][1]][t.x + open[0][0]] = WALL;
+      }
+    }
+  }
+}
+// ひみつの かくれが：のこした いきどまりの いくつかを、ひみつの かべで ふさぐ
+// （おには はいれない。なかに いると おには みうしなう）
+const hideoutTiles = [];
+for (const t of shuffle(keepEnds.slice()).slice(0, M.hideouts)) {
+  const [dx, dz] = DIRS.find(([dx, dz]) => grid[t.z + dz][t.x + dx] === OPEN);
+  grid[t.z + dz][t.x + dx] = FAKE;
+  hideoutTiles.push(t);
+}
+const hideoutSet = new Set(hideoutTiles.map(key));
+
 const { dist, path } = measure();
 const onPath = new Set(path.map(key));
 const L = path.length;
 
 // いきどまり
-const deadEnds = [];
-for (let z = 1; z < W; z += 2) {
-  for (let x = 1; x < W; x += 2) {
-    if (grid[z][x] !== OPEN) continue;
-    if ((x === START_T.x && z === START_T.z) || (x === GOAL_T.x && z === GOAL_T.z)) continue;
-    const n = DIRS.filter(([dx, dz]) => grid[z + dz][x + dx] === OPEN).length;
-    if (n === 1) deadEnds.push({ x, z });
-  }
-}
+const deadEnds = findDeadEnds();
 
 // ひみつの ぬけみち（とおくの みちどうしを つなぐ にせものの かべ）
 {
@@ -271,42 +330,6 @@ const ballRuns = [];
   }
 }
 
-// とびら（わかれみちの いりぐちに おく。なかみは あけるまで わからない）
-const ballTiles = new Set(ballRuns.flat().map(key));
-const doorDefs = [];
-const doorKeys = new Set();
-function tryDoor(x, z, dx, dz) {
-  const k = `${x},${z}`;
-  if ((x % 2) === (z % 2)) return;
-  if (doorKeys.has(k) || used.has(k) || ballTiles.has(k) || inHub.has(k)) return;
-  if (grid[z]?.[x] !== OPEN) return;
-  const a = { x: x + dx, z: z + dz }, b = { x: x - dx, z: z - dz };
-  if (grid[a.z]?.[a.x] !== OPEN || grid[b.z]?.[b.x] !== OPEN) return;
-  if (grid[z + dx]?.[x + dz] !== WALL || grid[z - dx]?.[x - dz] !== WALL) return;
-  for (const n of [a, b]) if ([START_T, GOAL_T, ...checkpointTiles].some(t => t.x === n.x && t.z === n.z)) return;
-  doorKeys.add(k);
-  doorDefs.push({ x, z, dx, dz });
-}
-for (const h of hubExits) {
-  const out = dist[h.z + h.dz]?.[h.x + h.dx];
-  if (onPath.has(key(h)) && out >= 0 && out < dist[h.z][h.x]) continue; // はいってきた みちには おかない
-  if (rand() < M.hubDoorChance) tryDoor(h.x, h.z, h.dx, h.dz);
-}
-for (let z = 1; z < W; z += 2) for (let x = 1; x < W; x += 2) {
-  if (grid[z][x] !== OPEN || inHub.has(`${x},${z}`)) continue;
-  const nb = DIRS.filter(([dx, dz]) => grid[z + dz][x + dx] === OPEN);
-  if (nb.length < 3) continue;
-  let back = null, best = Infinity;
-  for (const [dx, dz] of nb) {
-    const d = dist[z + dz][x + dx];
-    if (d >= 0 && d < best) { best = d; back = [dx, dz]; }
-  }
-  for (const [dx, dz] of nb) {
-    if (back && dx === back[0] && dz === back[1]) continue;
-    if (rand() < M.doorChance) tryDoor(x + dx, z + dz, dx, dz);
-  }
-}
-
 // ============ みため ============
 function canvasTex(draw, w = 256, h = w) {
   const c = document.createElement('canvas');
@@ -344,42 +367,20 @@ function drawStone(g, s, cracks) {
   g.strokeRect(1.5, 1.5, s - 3, s / 2 - 3);
   g.strokeRect(1.5, s / 2 + 1.5, s - 3, s / 2 - 3);
   if (cracks) {
-    g.strokeStyle = '#1a1a20';
-    g.lineWidth = 6;
-    for (let k = 0; k < 3; k++) {
-      g.beginPath();
-      let x = s * (0.2 + 0.3 * k), y = 0;
-      g.moveTo(x, y);
-      while (y < s) { x += (Math.random() - 0.5) * 40; y += 20 + Math.random() * 20; g.lineTo(x, y); }
-      g.stroke();
-    }
+    // ひみつの しるし「凹凸」マーク（にげる ひとにしか わからない）
+    g.save();
+    g.translate(s / 2, s * 0.48);
+    g.scale(1, 0.45); // かべに はると たてに のびるので ちぢめておく
+    g.fillStyle = 'rgba(70,90,130,0.85)';
+    g.font = 'bold 44px sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('凹凸', 0, 0);
+    g.restore();
   }
 }
 const wallTex = canvasTex(g => drawStone(g, 256, false));
 const fakeTex = canvasTex(g => drawStone(g, 256, true));
-const doorTex = canvasTex((g, w, h) => {
-  g.fillStyle = '#8a5a2b';
-  g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 4; i++) {
-    g.fillStyle = `hsl(28, 45%, ${30 + Math.random() * 8}%)`;
-    g.fillRect(i * w / 4 + 2, 0, w / 4 - 4, h);
-  }
-  g.fillStyle = '#3b3b3b';
-  for (const y of [70, h - 100]) {
-    g.fillRect(0, y, w, 26);
-    g.fillStyle = '#9a9a9a';
-    for (let x = 16; x < w; x += 56) { g.beginPath(); g.arc(x, y + 13, 5, 0, Math.PI * 2); g.fill(); }
-    g.fillStyle = '#3b3b3b';
-  }
-  g.font = 'bold 200px sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.lineWidth = 10;
-  g.strokeStyle = '#1a1a1a';
-  g.strokeText('?', w / 2, h / 2);
-  g.fillStyle = '#ffd23f';
-  g.fillText('?', w / 2, h / 2);
-}, 256, 512);
 const fogTex = canvasTex((g, s) => {
   g.fillStyle = 'rgba(255,255,255,0.55)';
   g.fillRect(0, 0, s, s);
@@ -450,87 +451,75 @@ const balls = ballRuns.map((run, i) => {
   return { g, a, b, len: a.distanceTo(b), phase: i * 0.7, horizontal: run[0].z === run[1].z };
 });
 
-// いわ
-const ROCK_R = Math.min(0.5, T * 0.42);
-const rockGeo = new THREE.DodecahedronGeometry(ROCK_R, 0);
-const rockMat = new THREE.MeshLambertMaterial({ color: 0x6d655c, flatShading: true });
-function makeRock() {
-  const m = new THREE.Mesh(rockGeo, rockMat);
-  scene.add(m);
-  return m;
-}
-
-// もうじゅう（オオカミみたいな どうぶつ）
-const furMat = new THREE.MeshLambertMaterial({ color: 0x4a3322 });
-const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2020 });
-const toothMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-function makeBeast() {
+// おに
+const oniSkin = new THREE.MeshLambertMaterial({ color: 0xd8382a });
+const oniPants = new THREE.MeshLambertMaterial({ color: 0xffcc22 });
+const oniStripe = new THREE.MeshLambertMaterial({ color: 0x222222 });
+const oniHorn = new THREE.MeshLambertMaterial({ color: 0xf5ecd0 });
+const oniHair = new THREE.MeshLambertMaterial({ color: 0x1a1a1a });
+const oniEye = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const oniPupil = new THREE.MeshBasicMaterial({ color: 0x000000 });
+function makeOni() {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.45, 0.9), furMat);
-  body.position.y = 0.55;
-  const headM = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.38, 0.4), furMat);
-  headM.position.set(0, 0.85, 0.55);
-  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.25), furMat);
-  snout.position.set(0, 0.78, 0.82);
-  g.add(body, headM, snout);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.7, 12), oniSkin);
+  body.position.y = 1.05;
+  const pants = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.25, 12), oniPants);
+  pants.position.y = 0.66;
+  for (let i = 0; i < 3; i++) {
+    const st = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.02, 4, 16), oniStripe);
+    st.rotation.x = Math.PI / 2;
+    st.position.y = 0.58 + i * 0.08;
+    g.add(st);
+  }
+  const headM = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), oniSkin);
+  headM.position.y = 1.62;
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.25, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2.4), oniHair);
+  hair.position.y = 1.66;
+  g.add(body, pants, headM, hair);
   for (const sx of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.2, 4), furMat);
-    ear.position.set(sx * 0.13, 1.12, 0.5);
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), eyeMat);
-    eye.position.set(sx * 0.11, 0.92, 0.76);
-    const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.09, 4), toothMat);
-    tooth.position.set(sx * 0.06, 0.66, 0.92);
-    tooth.rotation.x = Math.PI;
-    g.add(ear, eye, tooth);
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.22, 8), oniHorn);
+    horn.position.set(sx * 0.11, 1.9, 0);
+    horn.rotation.z = -sx * 0.25;
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), oniEye);
+    eye.position.set(sx * 0.09, 1.66, 0.2);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 4), oniPupil);
+    pupil.position.set(sx * 0.09, 1.66, 0.25);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 0.12), oniSkin);
+    arm.position.set(sx * 0.36, 1.1, 0.05);
+    g.add(horn, eye, pupil, arm);
   }
   g.legs = [];
-  for (const [lx, lz] of [[-0.17, 0.3], [0.17, 0.3], [-0.17, -0.3], [0.17, -0.3]]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.4, 0.12), furMat);
-    leg.position.set(lx, 0.2, lz);
+  for (const sx of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.55, 0.15), oniSkin);
+    leg.geometry.translate(0, -0.27, 0);
+    leg.position.set(sx * 0.13, 0.55, 0);
     g.add(leg);
     g.legs.push(leg);
   }
-  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.4), furMat);
-  tail.position.set(0, 0.7, -0.6);
-  tail.rotation.x = -0.5;
-  g.add(tail);
+  g.visible = false;
   scene.add(g);
   return g;
 }
+const onis = Array.from({ length: M.oniCount }, (_, i) => ({
+  g: makeOni(),
+  out: false,
+  releaseAt: M.oniDelay - (M.oniCount - 1 - i), // さいごの おにが oniDelay びょうで でる
+  speed: M.oniSpeed + i * M.oniSpeedStep,
+  prev: null,
+  wanderTo: null,
+}));
+// おにが とおれる ところ（ひみつの かべ と かくれがは とおれない）
+const passable = (x, z) => grid[z]?.[x] === OPEN && !hideoutSet.has(`${x},${z}`);
 
-// とびら
-const doorMat = new THREE.MeshLambertMaterial({ map: doorTex });
-const DOOR_H = 2.4;
-const doorGeo = new THREE.BoxGeometry(T * 0.98, DOOR_H, 0.1);
-const lintelGeo = new THREE.BoxGeometry(T, H - DOOR_H, 0.3);
-const doorMap = new Map();
-const doors = doorDefs.map(d => {
-  const root = new THREE.Group();
-  root.position.copy(tileCenter(d));
-  root.rotation.y = d.dx ? Math.PI / 2 : 0; // とびらの おもては ろうかの むき
-  const pivot = new THREE.Group();
-  pivot.position.x = -T * 0.49;
-  const panel = new THREE.Mesh(doorGeo, doorMat);
-  panel.position.set(T * 0.49, DOOR_H / 2, 0);
-  pivot.add(panel);
-  const lintel = new THREE.Mesh(lintelGeo, wallMat);
-  lintel.position.y = DOOR_H + (H - DOOR_H) / 2;
-  root.add(pivot, lintel);
-  scene.add(root);
-  const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.3), new THREE.MeshLambertMaterial({ color: 0xffd23f, emissive: 0x8a6a00 }));
-  star.position.copy(tileCenter(d, 1.2));
-  star.visible = false;
-  scene.add(star);
-  const door = {
-    ...d, pivot, star, open: false, openAt: 0, swing: 0, content: 'item', got: false,
-    center: tileCenter(d), pass: new THREE.Vector3(d.dx ? 1 : 0, 0, d.dx ? 0 : 1),
-  };
-  doorMap.set(key(d), door);
-  return door;
-});
-const closedDoorAt = (x, z) => { const d = doorMap.get(`${x},${z}`); return !!d && !d.open; };
-// トゲボール・いわ・もうじゅうが とおれる ところ（ひみつの かべは とおれない）
-const passable = (x, z) => grid[z]?.[x] === OPEN && !closedDoorAt(x, z);
+// かくれがの なかの ランプ
+for (const h of hideoutTiles) {
+  const lamp = new THREE.PointLight(0xffd890, 2, T * 2);
+  lamp.position.copy(tileCenter(h, 2.2));
+  scene.add(lamp);
+  const cushion = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.15, 16), new THREE.MeshLambertMaterial({ color: 0x5aa0e0 }));
+  cushion.position.copy(tileCenter(h, 0.08));
+  scene.add(cushion);
+}
 
 // ひろばの でぐちの むこうの ふかい きり
 const fogMat = new THREE.MeshBasicMaterial({
@@ -672,28 +661,36 @@ function drawMap(m) {
     hctx.arc(x0 + (t.x + 0.5) * c, y0 + (t.z + 0.5) * c, r, 0, Math.PI * 2);
     hctx.fill();
   };
-  for (const d of doors) {
-    if (d.open) continue;
-    hctx.fillStyle = '#b06a28';
-    const w = d.dx ? c * 0.35 : c, h = d.dx ? c : c * 0.35;
-    hctx.fillRect(x0 + (d.x + 0.5) * c - w / 2, y0 + (d.z + 0.5) * c - h / 2, w, h);
-  }
   for (const s of stars) if (!s.got && seen[s.t.z][s.t.x]) dot(s.t, '#ffc400', c * 0.35);
-  for (const cp of checkpoints) dot(cp.t, cp.reached ? '#40d040' : '#ff4040', c * 0.3);
-  dot(START_T, '#4090ff', c * 0.35);
-  // じぶん（やじるし）
+  for (const cp of checkpoints) dot(cp.t, cp.reached ? '#7fd0ff' : '#ff4040', c * 0.3);
+  dot(START_T, '#b080ff', c * 0.35);
+  // おに（きいろ）
+  for (const [ox, oz] of m.oni) {
+    hctx.fillStyle = '#000';
+    hctx.beginPath();
+    hctx.arc(x0 + ox * c, y0 + oz * c, c * 0.55, 0, Math.PI * 2);
+    hctx.fill();
+    hctx.fillStyle = '#ffe000';
+    hctx.beginPath();
+    hctx.arc(x0 + ox * c, y0 + oz * c, c * 0.42, 0, Math.PI * 2);
+    hctx.fill();
+  }
+  // じぶん（みどりの てん。しろい せんが むいている ほう）
   const px = x0 + m.px * c, pz = y0 + m.pz * c;
-  hctx.save();
-  hctx.translate(px, pz);
-  hctx.rotate(-m.yaw);
-  hctx.fillStyle = '#ff2a2a';
+  hctx.strokeStyle = '#fff';
+  hctx.lineWidth = 3;
   hctx.beginPath();
-  hctx.moveTo(0, -c * 0.7);
-  hctx.lineTo(c * 0.45, c * 0.45);
-  hctx.lineTo(-c * 0.45, c * 0.45);
-  hctx.closePath();
+  hctx.moveTo(px, pz);
+  hctx.lineTo(px - Math.sin(m.yaw) * c * 1.1, pz - Math.cos(m.yaw) * c * 1.1);
+  hctx.stroke();
+  hctx.fillStyle = '#fff';
+  hctx.beginPath();
+  hctx.arc(px, pz, c * 0.62, 0, Math.PI * 2);
   hctx.fill();
-  hctx.restore();
+  hctx.fillStyle = '#22dd33';
+  hctx.beginPath();
+  hctx.arc(px, pz, c * 0.48, 0, Math.PI * 2);
+  hctx.fill();
 }
 
 // ============ そうさ ============
@@ -907,7 +904,7 @@ let xrAgainPrev = false, xrJumpPrev = false, xrRunPrev = false;
 
 function solidAt(x, z) {
   const tt = tileOf(x, z);
-  return !isOpen(tt.x, tt.z) || closedDoorAt(tt.x, tt.z);
+  return !isOpen(tt.x, tt.z);
 }
 function blocked(x, z) {
   return solidAt(x - PR, z - PR) || solidAt(x + PR, z - PR) || solidAt(x - PR, z + PR) || solidAt(x + PR, z + PR);
@@ -920,13 +917,15 @@ function teleportTo(tile) {
 }
 function showMsg(text, color, sec) { msg = { text, color, until: t + sec }; }
 
-function hurt() {
-  if (t < invulnUntil || gameState !== 'play') return false;
-  hits++;
-  invulnUntil = t + 1.5;
-  flashMat.opacity = 0.6;
-  beep([300, 200], 0.15, 'sawtooth', 0.12);
-  showMsg('いたい！', '#ff5050', 1.3);
+function hurt(byOni = false) {
+  if (!byOni) {
+    if (t < invulnUntil || gameState !== 'play') return false;
+    hits++;
+    invulnUntil = t + 1.5;
+    flashMat.opacity = 0.6;
+    beep([300, 200], 0.15, 'sawtooth', 0.12);
+    showMsg('いたい！', '#ff5050', 1.3);
+  }
   teleportTo(respawn);
   // みちの さきの ほうを むく
   const i = path.findIndex(p => p.x === respawn.x && p.z === respawn.z);
@@ -942,53 +941,27 @@ function hurt() {
   return true;
 }
 
-// とびらの なかみを きめる（あそぶ たびに かわる）
-function pickContent() {
-  const table = [['item', M.doorItem], ['beast', M.doorBeast], ['ball', M.doorBall], ['rock', M.doorRock]];
-  let r = Math.random() * table.reduce((a, [, w]) => a + w, 0);
-  for (const [name, w] of table) { if ((r -= w) < 0) return name; }
-  return 'item';
+// おにに タッチされた！ → スタートか チェックポイントから やりなおし
+let tags = 0;
+let oniClock = 0; // おにが でるまでの とけい
+function resetOni() {
+  oniClock = 0;
+  for (const o of onis) {
+    o.out = false;
+    o.g.visible = false;
+    o.prev = null;
+    o.wanderTo = null;
+  }
 }
-// とびらから でてきた もの
-const active = [];
-function removeActive(o) {
-  scene.remove(o.g);
-  active.splice(active.indexOf(o), 1);
-}
-function openDoor(d) {
-  d.open = true;
-  d.openAt = t;
-  // じぶんが いる ほうと はんたいがわから でてくる
-  const side = Math.sign(head.clone().sub(d.center).dot(d.pass)) || 1;
-  d.swing = side * 1.5;
-  beep([180, 140], 0.15, 'sawtooth', 0.06);
-  const from = d.center.clone().addScaledVector(d.pass, -side * T);
-  const dir = d.pass.clone().multiplyScalar(side);
-  if (d.content === 'item') {
-    d.star.visible = true;
-    return;
-  }
-  if (d.content === 'beast') {
-    const g = makeBeast();
-    g.position.copy(from);
-    g.rotation.y = Math.atan2(dir.x, dir.z);
-    active.push({ kind: 'beast', g, born: t, state: 'wait' });
-    beep([140, 110, 90], 0.15, 'sawtooth', 0.15);
-    showMsg('もうじゅうだ！ にげろ！', '#ff7040', 1.2);
-    return;
-  }
-  const ball = d.content === 'ball';
-  const g = ball ? makeSpikeBall() : makeRock();
-  const r = ball ? BALL_R : ROCK_R;
-  g.position.copy(from).setY(r + 0.05);
-  active.push({ kind: d.content, g, r, dir, born: t, state: 'wait', speed: ball ? M.flyBallSpeed : M.rockSpeed, base: from.clone() });
-  if (ball) {
-    beep([1200, 800], 0.06, 'square', 0.06);
-    showMsg('トゲボール！ ジャンプ！', '#ff5050', 1);
-  } else {
-    beep([90, 70, 60], 0.12, 'sawtooth', 0.12);
-    showMsg('いわが くる！ よこへ にげろ！', '#ffb060', 1);
-  }
+function tagged() {
+  if (t < invulnUntil || gameState !== 'play') return;
+  tags++;
+  invulnUntil = t + 1.5;
+  flashMat.opacity = 0.6;
+  beep([400, 300, 200], 0.15, 'sawtooth', 0.14);
+  hurt(true);
+  showMsg('タッチされた！', '#ff5050', 1.5);
+  resetOni(); // おには スタートに もどって、また oniDelay びょうご に でてくる
 }
 
 function restart() {
@@ -999,15 +972,8 @@ function restart() {
   for (const s of stars) { s.got = false; s.m.visible = true; }
   for (const cp of checkpoints) { cp.reached = false; cp.mat.color.setHex(0xff4040); }
   for (const row of seen) row.fill(false);
-  for (const d of doors) {
-    d.open = false;
-    d.swing = 0;
-    d.pivot.rotation.y = 0;
-    d.content = pickContent();
-    d.got = false;
-    d.star.visible = false;
-  }
-  while (active.length) removeActive(active[0]);
+  resetOni();
+  tags = 0;
   gameState = 'play';
   elapsed = 0;
   hits = 0;
@@ -1021,12 +987,12 @@ function restart() {
 }
 restart();
 
-// もうじゅうが じぶんの ところへ くるための ちず（じぶんからの きょり）
+// おにが じぶんの ところへ くるための ちず（じぶんからの きょり）
 const chaseMap = grid.map(r => r.map(() => -1));
 let nextChaseMap = 0;
 function buildChaseMap(from) {
   for (const r of chaseMap) r.fill(-1);
-  if (!passable(from.x, from.z)) return;
+  if (!passable(from.x, from.z)) return; // かくれがや ひみつの かべの なか → みつからない
   const q = [[from.x, from.z]];
   chaseMap[from.z][from.x] = 0;
   for (let qi = 0; qi < q.length; qi++) {
@@ -1039,54 +1005,53 @@ function buildChaseMap(from) {
     }
   }
 }
-const beastTo = new THREE.Vector3();
-function updateBeast(o, age, dt) {
+const oniTo = new THREE.Vector3();
+let nextBeat = 0;
+function updateOni(o, dt, pt) {
   const g = o.g;
-  if (o.state === 'wait') {
-    g.position.y = Math.abs(Math.sin(age * 12)) * 0.08; // うなっている
-    if (age > 0.6) o.state = 'chase';
-    return;
-  }
-  if (o.state === 'leave') {
-    g.position.y -= dt * 1.5; // じめんに もぐって かえっていく
-    if (g.position.y < -1.3) removeActive(o);
-    return;
-  }
-  if (age > M.beastTime) {
-    o.state = 'leave';
-    showMsg('もうじゅうが あきらめた', '#a0ffa0', 1);
-    return;
-  }
   const bt = tileOf(g.position.x, g.position.z);
-  const pt = tileOf(head.x, head.z);
+  let next = null;
   if (bt.x === pt.x && bt.z === pt.z) {
-    beastTo.set(head.x, 0, head.z);
+    oniTo.set(head.x, 0, head.z);
   } else {
-    let best = chaseMap[bt.z]?.[bt.x], next = null;
+    let best = chaseMap[bt.z]?.[bt.x];
     for (const [dx, dz] of DIRS) {
       const v = chaseMap[bt.z + dz]?.[bt.x + dx];
       if (v >= 0 && (best < 0 || v < best)) { best = v; next = { x: bt.x + dx, z: bt.z + dz }; }
     }
-    if (!next) return; // とどかない ところに いる
-    beastTo.copy(tileCenter(next));
+    if (!next) {
+      // みうしなった → うろうろ さがす
+      if (o.wanderTo && !passable(o.wanderTo.x, o.wanderTo.z)) o.wanderTo = null;
+      const c = tileCenter(bt);
+      if (!o.wanderTo || Math.hypot(g.position.x - c.x, g.position.z - c.z) < 0.05) {
+        const opts = DIRS.map(([dx, dz]) => ({ x: bt.x + dx, z: bt.z + dz })).filter(n => passable(n.x, n.z));
+        const fwdOpts = opts.filter(n => !o.prev || n.x !== o.prev.x || n.z !== o.prev.z);
+        const pick = (fwdOpts.length ? fwdOpts : opts);
+        if (pick.length) { o.prev = bt; o.wanderTo = pick[Math.floor(Math.random() * pick.length)]; }
+      }
+      if (!o.wanderTo) return;
+      next = o.wanderTo;
+    } else {
+      o.wanderTo = null;
+    }
+    oniTo.copy(tileCenter(next));
     // まがりかどで かべに めりこまないよう、いまの マスの まんなかを とおる
     const c = tileCenter(bt);
-    if (next.x !== bt.x && Math.abs(g.position.z - c.z) > 0.05) beastTo.set(g.position.x, 0, c.z);
-    if (next.z !== bt.z && Math.abs(g.position.x - c.x) > 0.05) beastTo.set(c.x, 0, g.position.z);
+    if (next.x !== bt.x && Math.abs(g.position.z - c.z) > 0.05) oniTo.set(g.position.x, 0, c.z);
+    if (next.z !== bt.z && Math.abs(g.position.x - c.x) > 0.05) oniTo.set(c.x, 0, g.position.z);
   }
-  const dx = beastTo.x - g.position.x, dz = beastTo.z - g.position.z;
+  const dx = oniTo.x - g.position.x, dz = oniTo.z - g.position.z;
   const d = Math.hypot(dx, dz);
+  const sp = next && chaseMap[next.z]?.[next.x] < 0 ? o.speed * 0.6 : o.speed; // さがしている ときは ゆっくり
   if (d > 0.001) {
-    const step = Math.min(d, M.beastSpeed * dt);
+    const step = Math.min(d, sp * dt);
     g.position.x += (dx / d) * step;
     g.position.z += (dz / d) * step;
     g.rotation.y = Math.atan2(dx, dz);
   }
-  g.position.y = Math.abs(Math.sin(t * 14)) * 0.06;
-  g.legs.forEach((leg, i) => { leg.rotation.x = Math.sin(t * 14 + (i % 2) * Math.PI) * 0.6; });
-  if (Math.hypot(head.x - g.position.x, head.z - g.position.z) < 0.45 + PR && hurt()) {
-    o.state = 'leave';
-  }
+  g.position.y = Math.abs(Math.sin(t * 12)) * 0.05;
+  g.legs.forEach((leg, i) => { leg.rotation.x = Math.sin(t * 12 + i * Math.PI) * 0.6; });
+  if (Math.hypot(head.x - g.position.x, head.z - g.position.z) < 0.4 + PR) tagged();
 }
 
 function update(dt) {
@@ -1197,53 +1162,35 @@ function update(dt) {
     if (seen[pt.z + dz] && seen[pt.z + dz][pt.x + dx] !== undefined) seen[pt.z + dz][pt.x + dx] = true;
   }
 
-  // --- とびら（ちかづくと あく） ---
-  for (const d of doors) {
-    if (!d.open) {
-      if (Math.hypot(head.x - d.center.x, head.z - d.center.z) < 1.0) openDoor(d); // おしたら あく
-      continue;
-    }
-    d.pivot.rotation.y += (d.swing - d.pivot.rotation.y) * (1 - Math.exp(-12 * dt));
-    if (d.content === 'item' && !d.got) {
-      d.star.rotation.y += dt * 2;
-      d.star.position.y = 1.2 + Math.sin(t * 3) * 0.1;
-      if (Math.hypot(head.x - d.center.x, head.z - d.center.z) < 0.7) {
-        d.got = true;
-        d.star.visible = false;
-        beep([988, 1319], 0.1, 'triangle', 0.15);
-        showMsg('ほし ゲット！', '#ffd23f', 1.2);
+  // --- おに ---
+  oniClock += dt;
+  const hidden = hideoutSet.has(key(pt)) || grid[pt.z]?.[pt.x] === FAKE;
+  for (const o of onis) {
+    if (!o.out && oniClock >= o.releaseAt) {
+      o.out = true;
+      o.g.visible = true;
+      o.g.position.copy(tileCenter(startTile));
+      if (onis.every(q => q.out)) {
+        beep([220, 330, 220, 330], 0.12, 'square', 0.12);
+        showMsg('おにが でたぞ！ にげろ！', '#ff4040', 2);
       }
     }
   }
-
-  // --- とびらから でてきた もの ---
-  if (active.some(o => o.kind === 'beast') && t >= nextChaseMap) { buildChaseMap(pt); nextChaseMap = t + 0.25; }
-  for (const o of active.slice()) {
-    const age = t - o.born;
-    if (o.kind === 'beast') { updateBeast(o, age, dt); continue; }
-    if (o.state === 'wait') {
-      // ゴゴゴ… と ゆれてから ころがってくる
-      o.g.position.x = o.base.x + Math.sin(t * 70) * 0.04;
-      o.g.position.z = o.base.z + Math.cos(t * 63) * 0.04;
-      if (age > 0.8) { o.state = 'roll'; o.g.position.x = o.base.x; o.g.position.z = o.base.z; }
-    } else if (o.state === 'roll') {
-      o.g.position.addScaledVector(o.dir, o.speed * dt);
-      const axis = new THREE.Vector3(o.dir.z, 0, -o.dir.x);
-      o.g.rotateOnWorldAxis(axis, (o.speed * dt) / o.r);
-      const front = tileOf(o.g.position.x + o.dir.x * o.r, o.g.position.z + o.dir.z * o.r);
-      if (!passable(front.x, front.z)) {
-        o.state = 'break';
-        o.breakAt = t;
-        beep([200, 120], 0.08, 'square', 0.08);
-      }
-    } else {
-      const k = 1 - (t - o.breakAt) / 0.3;
-      if (k <= 0) { removeActive(o); continue; }
-      o.g.scale.setScalar(k);
-    }
-    if (o.state !== 'break' && Math.hypot(head.x - o.g.position.x, head.z - o.g.position.z) < o.r + PR) {
-      if (o.kind === 'rock' || jumpY < 0.6) hurt(); // トゲボールは ジャンプで よけられる。いわは むり！
-    }
+  if (onis.some(o => o.out) && t >= nextChaseMap) {
+    if (hidden) for (const r of chaseMap) r.fill(-1); // かくれている → おには みうしなう
+    else buildChaseMap(pt);
+    nextChaseMap = t + 0.25;
+  }
+  let nearest = Infinity;
+  for (const o of onis) {
+    if (!o.out) continue;
+    updateOni(o, dt, pt);
+    nearest = Math.min(nearest, Math.hypot(head.x - o.g.position.x, head.z - o.g.position.z));
+  }
+  // おにが ちかいと ドキドキ
+  if (nearest < 7 && !hidden && t >= nextBeat) {
+    beep([70, 55], 0.09, 'sine', 0.25);
+    nextBeat = t + 0.25 + nearest * 0.1;
   }
 
   // --- トゲボール ---
@@ -1301,10 +1248,16 @@ function update(dt) {
 }
 
 function drawStatus() {
-  const got = stars.filter(s => s.got).length + doors.filter(d => d.got).length;
-  const total = stars.length + doors.filter(d => d.content === 'item').length;
+  const got = stars.filter(s => s.got).length;
+  const total = stars.length;
+  const wait = Math.ceil(M.oniDelay - oniClock);
+  const inHide = gameState === 'play' && (() => { const p = tileOf(head.x, head.z); return hideoutSet.has(key(p)) || grid[p.z]?.[p.x] === FAKE; })();
   const info = {
-    top: `★ ${got}/${total}　いたい ${hits}かい　${Math.floor(elapsed)}びょう`,
+    top: wait > 0
+      ? `おにが でるまで ${wait}びょう！ はやく はなれろ！`
+      : inHide
+        ? '🤫 かくれがの なか。おには きづかない'
+        : `★ ${got}/${total}　タッチ ${tags}かい　いたい ${hits}かい　${Math.floor(elapsed)}びょう`,
     // パソコンの ときは キーボードの そうさを だす
     hint: phoneMode || renderer.xr.isPresenting
       ? 'A：ジャンプ　B：ダッシュ　X か OK：ちず　みぎ・ひだり：まがる'
@@ -1318,14 +1271,15 @@ function drawStatus() {
       yaw: Math.round(yaw / (Math.PI / 8)) * (Math.PI / 8),
       n: seen.reduce((a, r) => a + r.filter(Boolean).length, 0),
       got,
+      oni: onis.filter(o => o.out).map(o => [Math.round((o.g.position.x / T + W / 2) * 2) / 2, Math.round((o.g.position.z / T + W / 2) * 2) / 2]),
     };
   }
   if (gameState === 'clear') {
-    const perfect = hits === 0 && got === total ? '　パーフェクト！' : '';
+    const perfect = hits === 0 && tags === 0 && got === total ? '　パーフェクト！' : '';
     info.big = 'ゴール！';
     info.bigColor = '#ffe066';
     info.small = [
-      `タイム ${Math.round(elapsed)}びょう　★ ${got}/${total}　いたい ${hits}かい${perfect}`,
+      `タイム ${Math.round(elapsed)}びょう　★ ${got}/${total}　タッチ ${tags}かい　いたい ${hits}かい${perfect}`,
       phoneMode ? 'X か OK で もういちど' : 'M か Enter で もういちど',
     ];
   } else if (msg && t < msg.until) {
@@ -1351,7 +1305,8 @@ renderer.setAnimationLoop(() => {
 
 // デバッグよう
 window.__maze = {
-  grid, path, doors, active, hubExits, balls, stars, checkpoints, player, camera, deadEnds,
-  get state() { return gameState; }, get hits() { return hits; },
+  grid, path, onis, hideoutTiles, hubExits, balls, stars, checkpoints, player, camera, deadEnds,
+  get state() { return gameState; }, get hits() { return hits; }, get tags() { return tags; },
+  get oniClock() { return oniClock; }, set oniClock(v) { oniClock = v; },
   goTo: tile => teleportTo(tile),
 };
