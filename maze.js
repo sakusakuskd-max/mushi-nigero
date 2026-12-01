@@ -786,7 +786,15 @@ overlay.addEventListener('click', e => {
   overlay.classList.add('hidden');
   started = true;
   startAudio();
+  // ぜんがめんに する（F キーで もどせる）
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.()?.catch?.(() => {});
   renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
+});
+// F キー：ぜんがめん ⇔ もとの おおきさ
+addEventListener('keydown', e => {
+  if (e.code !== 'KeyF' || e.repeat) return;
+  if (document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {});
+  else document.documentElement.requestFullscreen?.()?.catch?.(() => {});
 });
 renderer.domElement.addEventListener('click', () => {
   if (!renderer.xr.isPresenting && !phoneMode) renderer.domElement.requestPointerLock?.()?.catch?.(() => {});
