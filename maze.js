@@ -799,7 +799,9 @@ document.addEventListener('pointerlockchange', () => {
   }
 });
 document.addEventListener('mousemove', e => {
-  if (document.pointerLockElement !== renderer.domElement) return;
+  // マウスが かくれない がめん（アプリの なかの ブラウザ など）では、ドラッグで みまわす
+  const locked = document.pointerLockElement === renderer.domElement;
+  if (!locked && !(started && (e.buttons & 1) && e.target === renderer.domElement)) return;
   player.rotation.y -= e.movementX * 0.0025;
   pitch = clamp(pitch - e.movementY * 0.0025, -1.4, 1.4);
 });
@@ -878,8 +880,12 @@ function fitSize() {
   camera.aspect = w / window.innerHeight;
   camera.updateProjectionMatrix();
   if (phoneMode) stereo.setSize(window.innerWidth, window.innerHeight);
+  // ほそながい がめんでも もじが はみださないように、HUD の おおきさを あわせる
+  const viewW = 2 * Math.tan((camera.fov * DEG) / 2) * camera.aspect;
+  hud.scale.setScalar(Math.min(phoneMode ? 0.7 : 1, viewW * 0.95));
 }
 addEventListener('resize', fitSize);
+fitSize();
 document.getElementById('phone').addEventListener('click', async () => {
   try {
     if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) {
@@ -890,7 +896,6 @@ document.getElementById('phone').addEventListener('click', async () => {
   screen.orientation?.lock?.('landscape')?.catch?.(() => {});
   navigator.wakeLock?.request?.('screen')?.catch?.(() => {});
   phoneMode = true;
-  hud.scale.setScalar(0.7);
   document.getElementById('VRButton')?.remove();
   fitSize();
   overlay.classList.add('hidden');
