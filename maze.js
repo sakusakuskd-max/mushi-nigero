@@ -451,48 +451,48 @@ const balls = ballRuns.map((run, i) => {
   return { g, a, b, len: a.distanceTo(b), phase: i * 0.7, horizontal: run[0].z === run[1].z };
 });
 
-// おに
-const oniSkin = new THREE.MeshLambertMaterial({ color: 0xd8382a });
-const oniPants = new THREE.MeshLambertMaterial({ color: 0xffcc22 });
-const oniStripe = new THREE.MeshLambertMaterial({ color: 0x222222 });
-const oniHorn = new THREE.MeshLambertMaterial({ color: 0xf5ecd0 });
-const oniHair = new THREE.MeshLambertMaterial({ color: 0x1a1a1a });
-const oniEye = new THREE.MeshBasicMaterial({ color: 0xffffff });
-const oniPupil = new THREE.MeshBasicMaterial({ color: 0x000000 });
+// おに（おにごっこの おに。きいろい ふくを きた ひと）
+const skinMat = new THREE.MeshLambertMaterial({ color: 0xf2c9a0 });
+const shirtMat = new THREE.MeshLambertMaterial({ color: 0xffd21f });
+const pantsMat = new THREE.MeshLambertMaterial({ color: 0xe6b800 });
+const hairMat = new THREE.MeshLambertMaterial({ color: 0x2a1a10 });
+const shoeMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
+const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
 function makeOni() {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 0.7, 12), oniSkin);
-  body.position.y = 1.05;
-  const pants = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.25, 12), oniPants);
-  pants.position.y = 0.66;
-  for (let i = 0; i < 3; i++) {
-    const st = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.02, 4, 16), oniStripe);
-    st.rotation.x = Math.PI / 2;
-    st.position.y = 0.58 + i * 0.08;
-    g.add(st);
-  }
-  const headM = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), oniSkin);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.6, 0.26), shirtMat);
+  body.position.y = 1.12;
+  const headM = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 10), skinMat);
   headM.position.y = 1.62;
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.25, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2.4), oniHair);
-  hair.position.y = 1.66;
-  g.add(body, pants, headM, hair);
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2.2), hairMat);
+  hair.position.set(0, 1.65, -0.02);
+  g.add(body, headM, hair);
   for (const sx of [-1, 1]) {
-    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.22, 8), oniHorn);
-    horn.position.set(sx * 0.11, 1.9, 0);
-    horn.rotation.z = -sx * 0.25;
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), oniEye);
-    eye.position.set(sx * 0.09, 1.66, 0.2);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 4), oniPupil);
-    pupil.position.set(sx * 0.09, 1.66, 0.25);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 0.12), oniSkin);
-    arm.position.set(sx * 0.36, 1.1, 0.05);
-    g.add(horn, eye, pupil, arm);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), eyeMat);
+    eye.position.set(sx * 0.07, 1.64, 0.175);
+    g.add(eye);
+  }
+  g.arms = [];
+  for (const sx of [-1, 1]) {
+    const arm = new THREE.Group();
+    arm.position.set(sx * 0.29, 1.38, 0);
+    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.28, 0.13), shirtMat);
+    sleeve.position.y = -0.14;
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.28, 0.1), skinMat);
+    hand.position.y = -0.42;
+    arm.add(sleeve, hand);
+    g.add(arm);
+    g.arms.push(arm);
   }
   g.legs = [];
   for (const sx of [-1, 1]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.55, 0.15), oniSkin);
-    leg.geometry.translate(0, -0.27, 0);
-    leg.position.set(sx * 0.13, 0.55, 0);
+    const leg = new THREE.Group();
+    leg.position.set(sx * 0.11, 0.82, 0);
+    const pants = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.7, 0.16), pantsMat);
+    pants.position.y = -0.35;
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.1, 0.24), shoeMat);
+    shoe.position.set(0, -0.74, 0.04);
+    leg.add(pants, shoe);
     g.add(leg);
     g.legs.push(leg);
   }
@@ -1051,6 +1051,7 @@ function updateOni(o, dt, pt) {
   }
   g.position.y = Math.abs(Math.sin(t * 12)) * 0.05;
   g.legs.forEach((leg, i) => { leg.rotation.x = Math.sin(t * 12 + i * Math.PI) * 0.6; });
+  g.arms.forEach((arm, i) => { arm.rotation.x = -Math.sin(t * 12 + i * Math.PI) * 0.7; });
   if (Math.hypot(head.x - g.position.x, head.z - g.position.z) < 0.4 + PR) tagged();
 }
 
