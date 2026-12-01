@@ -247,12 +247,15 @@ const keepEnds = pickSpread(findDeadEnds(), M.deadEnds + M.hideouts);
 // ひみつの かくれが：のこした いきどまりの いくつかを、ひみつの かべで ふさぐ
 // （おには はいれない。なかに いると おには みうしなう）
 const hideoutTiles = [];
+const hideoutDoors = [];
 for (const t of shuffle(keepEnds.slice()).slice(0, M.hideouts)) {
   const [dx, dz] = DIRS.find(([dx, dz]) => grid[t.z + dz][t.x + dx] === OPEN);
   grid[t.z + dz][t.x + dx] = FAKE;
   hideoutTiles.push(t);
+  hideoutDoors.push({ x: t.x + dx, z: t.z + dz });
 }
-const hideoutSet = new Set(hideoutTiles.map(key));
+// かくれがの なかと いりぐち（にげる ひとしか しらない）
+const hideoutSet = new Set([...hideoutTiles, ...hideoutDoors].map(key));
 
 const { dist, path } = measure();
 const onPath = new Set(path.map(key));
@@ -451,6 +454,59 @@ const balls = ballRuns.map((run, i) => {
   return { g, a, b, len: a.distanceTo(b), phase: i * 0.7, horizontal: run[0].z === run[1].z };
 });
 
+// きけんマーク（トゲボールの ろうかの はしっこに つるす ＋ ゆかに しましま）
+const dangerTex = canvasTex((g, s) => {
+  g.clearRect(0, 0, s, s);
+  g.beginPath();
+  g.moveTo(s / 2, 14);
+  g.lineTo(s - 10, s - 22);
+  g.lineTo(10, s - 22);
+  g.closePath();
+  g.fillStyle = '#ffd400';
+  g.fill();
+  g.lineWidth = 16;
+  g.lineJoin = 'round';
+  g.strokeStyle = '#111';
+  g.stroke();
+  g.fillStyle = '#111';
+  g.font = 'bold 150px sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('!', s / 2, s * 0.6);
+});
+const dangerMat = new THREE.MeshBasicMaterial({ map: dangerTex, transparent: true, side: THREE.DoubleSide });
+const dangerGeo = new THREE.PlaneGeometry(0.75, 0.75);
+const stripeTex = canvasTex((g, s) => {
+  g.fillStyle = '#ffd400';
+  g.fillRect(0, 0, s, s);
+  g.fillStyle = '#222';
+  for (let k = -s; k < s * 2; k += 64) {
+    g.beginPath();
+    g.moveTo(k, 0);
+    g.lineTo(k + 32, 0);
+    g.lineTo(k + 32 - s, s);
+    g.lineTo(k - s, s);
+    g.closePath();
+    g.fill();
+  }
+});
+const stripeMat = new THREE.MeshLambertMaterial({ map: stripeTex, transparent: true, opacity: 0.55 });
+for (const run of ballRuns) {
+  const horizontal = run[0].z === run[1].z;
+  for (const e of [run[0], run[run.length - 1]]) {
+    const sign = new THREE.Mesh(dangerGeo, dangerMat);
+    sign.position.copy(tileCenter(e, 2.45));
+    sign.rotation.y = horizontal ? Math.PI / 2 : 0; // ろうかの むきから みえるように
+    scene.add(sign);
+  }
+  for (const tt of run) {
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(T * 0.9, T * 0.9), stripeMat);
+    f.rotation.x = -Math.PI / 2;
+    f.position.copy(tileCenter(tt, 0.012));
+    scene.add(f);
+  }
+}
+
 // おに（おにごっこの おに。きいろい ふくを きた ひと）
 const skinMat = new THREE.MeshLambertMaterial({ color: 0xf2c9a0 });
 const shirtMat = new THREE.MeshLambertMaterial({ color: 0xffd21f });
@@ -508,8 +564,8 @@ const onis = Array.from({ length: M.oniCount }, (_, i) => ({
   prev: null,
   wanderTo: null,
 }));
-// おにが とおれる ところ（ひみつの かべ と かくれがは とおれない）
-const passable = (x, z) => grid[z]?.[x] === OPEN && !hideoutSet.has(`${x},${z}`);
+// おにが とおれる ところ（ひみつの ぬけみちは とおれる。かくれがは しらないので はいれない）
+const passable = (x, z) => grid[z]?.[x] !== undefined && grid[z][x] !== WALL && !hideoutSet.has(`${x},${z}`);
 
 // かくれがの なかの ランプ
 for (const h of hideoutTiles) {
@@ -992,7 +1048,7 @@ const chaseMap = grid.map(r => r.map(() => -1));
 let nextChaseMap = 0;
 function buildChaseMap(from) {
   for (const r of chaseMap) r.fill(-1);
-  if (!passable(from.x, from.z)) return; // かくれがや ひみつの かべの なか → みつからない
+  if (!passable(from.x, from.z)) return; // かくれがの なか → みつからない
   const q = [[from.x, from.z]];
   chaseMap[from.z][from.x] = 0;
   for (let qi = 0; qi < q.length; qi++) {
@@ -1165,7 +1221,7 @@ function update(dt) {
 
   // --- おに ---
   oniClock += dt;
-  const hidden = hideoutSet.has(key(pt)) || grid[pt.z]?.[pt.x] === FAKE;
+  const hidden = hideoutSet.has(key(pt)); // かくれがに いる ときだけ みつからない
   for (const o of onis) {
     if (!o.out && oniClock >= o.releaseAt) {
       o.out = true;
@@ -1252,7 +1308,7 @@ function drawStatus() {
   const got = stars.filter(s => s.got).length;
   const total = stars.length;
   const wait = Math.ceil(M.oniDelay - oniClock);
-  const inHide = gameState === 'play' && (() => { const p = tileOf(head.x, head.z); return hideoutSet.has(key(p)) || grid[p.z]?.[p.x] === FAKE; })();
+  const inHide = gameState === 'play' && (() => { const p = tileOf(head.x, head.z); return hideoutSet.has(key(p)); })();
   const info = {
     top: wait > 0
       ? `おにが でるまで ${wait}びょう！ はやく はなれろ！`
